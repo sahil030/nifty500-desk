@@ -70,6 +70,7 @@ def load_catalysts():
                     "summary": summary[:700],
                     "link": e.get("link", ""),
                     "published": e.get("published", e.get("updated", "")),
+                    "published_epoch": time.mktime(e.published_parsed) if e.get("published_parsed") else 0,
                 })
         except Exception as exc:
             errors.append(url + ": " + str(exc)[:160])
@@ -122,7 +123,10 @@ def latest_catalyst(symbol, company, catalysts):
     clean = re.sub(r"[^a-z0-9 ]", " ", clean)
     words = [w for w in clean.split() if len(w) >= 5]
     terms.extend(words[:3])
+    cutoff = time.time() - 72 * 60 * 60
     for item in catalysts:
+        if item.get("published_epoch") and item["published_epoch"] < cutoff:
+            continue
         hay = (item["title"] + " " + item["summary"]).lower()
         if any(re.search(r"\b" + re.escape(t) + r"\b", hay) for t in terms):
             return item
@@ -334,8 +338,21 @@ def main():
         history = []
     update_trade_outcomes(history, intra_frames)
     company_by_symbol = {x["symbol"] + ".NS": x for x in universe}
+    latest_bar_times = [frame.index.max() for frame in intra_frames.values() if frame is not None and not frame.empty]
+    stale_intraday = True
+    if latest_bar_times:
+        newest = pd.Timestamp(max(latest_bar_times))
+        newest = newest.tz_localize(IST) if newest.tzinfo is None else newest.tz_convert(IST)
+        age_minutes = (stamp - newest.to_pydatetime()).total_seconds() / 60
+        stale_intraday = age_minutes > 90
+        if stale_intraday:
+            warnings.append(f"Latest 15-minute Yahoo bar is {age_minutes:.0f} minutes old; signals suppressed as stale.")
+    else:
+        warnings.append("No intraday bars returned; signals suppressed.")
     signals = []
     for ticker in tickers:
+        if stale_intraday:
+            break
         daily, intra = daily_frames.get(ticker), intra_frames.get(ticker)
         if daily is None or intra is None:
             continue
