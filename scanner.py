@@ -44,6 +44,7 @@ def load_universe():
     df.columns = [str(c).strip() for c in df.columns]
     symbol_col = next((c for c in df.columns if c.lower() in ("symbol", "index symbol")), None)
     name_col = next((c for c in df.columns if c.lower() in ("company name", "companyname", "name")), None)
+    industry_col = next((c for c in df.columns if c.lower() in ("industry", "sector")), None)
     if not symbol_col:
         raise ValueError("Nifty 500 constituents CSV did not contain a Symbol column.")
     df["symbol"] = df[symbol_col].astype(str).str.strip()
@@ -175,7 +176,7 @@ def calc_indicators(daily, intra):
     intra["vol20"] = intra["Volume"].rolling(20).mean()
     return daily, intra
 
-def make_signal(record, daily, intra, catalyst, market):
+def make_signal(record, daily, intra, catalyst, market, sector_returns):
     d, i = calc_indicators(daily, intra)
     if d is None:
         return None
@@ -195,6 +196,9 @@ def make_signal(record, daily, intra, catalyst, market):
     ema_up = last.ema9 > last.ema21
     ema_down = last.ema9 < last.ema21
     volume_ratio = float(last.Volume / last.vol20) if last.vol20 and np.isfinite(last.vol20) and last.vol20 > 0 else 0
+    industry = record.get("industry", "Unclassified")
+    sector_return = sector_returns.get(industry)
+    sector_strong = sector_return is not None and sector_return > 0
     catalyst_text = (catalyst["title"] + " " + catalyst["summary"]) if catalyst else ""
     catalyst_words = ["result", "profit", "revenue", "guidance", "order", "contract", "buyback", "acquisition", "approval", "capacity", "dividend", "upgrade"]
     fresh_catalyst = bool(catalyst and any(w in catalyst_text.lower() for w in catalyst_words))
@@ -221,6 +225,7 @@ def make_signal(record, daily, intra, catalyst, market):
     if market_bull: score += 1
     if volume_ratio >= 1.5: score += 1
     if fresh_catalyst: score += 1
+    if sector_strong: score += 1
     score = min(5, score)
     if not market_bull:
         score = max(1, score - 1)
@@ -316,7 +321,7 @@ def main():
             continue
         record = company_by_symbol[ticker]
         catalyst = latest_catalyst(record["symbol"], record["company"], catalysts)
-        signal = make_signal(record, daily, intra, catalyst, market)
+        signal = make_signal(record, daily, intra, catalyst, market, sector_returns)
         if signal:
             signals.append(signal)
     # Keep the strongest candidates and prevent repeated entries for the same symbol/setup/day.
