@@ -1,6 +1,11 @@
 name: India market scanner
 
 on:
+  push:
+    paths:
+      - "scanner.py"
+      - "requirements.txt"
+      - ".github/workflows/scan.yml"
   workflow_dispatch:
   schedule:
     # 09:20 IST
