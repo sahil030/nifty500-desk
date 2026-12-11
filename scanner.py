@@ -189,7 +189,7 @@ def make_signal(record, daily, intra, catalyst, market, sector_returns):
         return None
     # Market gate: prefer alignment, but allow a counter-trend setup only at lower score.
     nifty = market.get("NIFTY 50", {})
-    market_bull = nifty.get("above_20ema", True)
+    market_bull = nifty.get("above_20ema", False)
     daily_up = day.Close > day.ema20 and day.ema20 > day.ema50
     daily_down = day.Close < day.ema20 and day.ema20 < day.ema50
     rsi_now = float(last.rsi) if np.isfinite(last.rsi) else 50
@@ -197,9 +197,6 @@ def make_signal(record, daily, intra, catalyst, market, sector_returns):
     ema_up = last.ema9 > last.ema21
     ema_down = last.ema9 < last.ema21
     volume_ratio = float(last.Volume / last.vol20) if last.vol20 and np.isfinite(last.vol20) and last.vol20 > 0 else 0
-    industry = record.get("industry", "Unclassified")
-    sector_return = sector_returns.get(industry)
-    sector_strong = sector_return is not None and sector_return > 0
     industry = record.get("industry", "Unclassified")
     sector_return = sector_returns.get(industry)
     sector_strong = sector_return is not None and sector_return > 0
