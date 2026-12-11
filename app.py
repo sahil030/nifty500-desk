@@ -67,6 +67,10 @@ else:
             col.metric(name, f"{item['last']:,.2f}", f"{item['change_pct']:+.2f}% · {item['trend']}")
         else:
             col.metric(name, "Unavailable", "No index data returned")
+    sectors = market.get("sector_strength_5d", [])
+    if sectors:
+        st.markdown("**Sector / industry strength · 5 trading sessions**")
+        st.dataframe(pd.DataFrame(sectors), use_container_width=True, hide_index=True)
 
 def card(col,label,value,note=""):
     col.markdown(f'<div class="stat"><div class="stat-label">{label}</div><div class="stat-value">{value}</div><div class="stat-note">{note}</div></div>',unsafe_allow_html=True)
@@ -91,7 +95,7 @@ with tab1:
             with st.container(border=True):
                 c1,c2,c3 = st.columns([3,1,2])
                 c1.markdown(f"**{idea['symbol']} · {idea.get('company','')}**")
-                c1.caption(f"{idea['setup']} · {idea['direction']} · {idea.get('instrument','Equity')}")
+                c1.caption(f"{idea['setup']} · {idea['direction']} · {idea.get('instrument','Equity')} · {idea.get('industry','Industry unavailable')}")
                 c2.metric("Setup score",f"{idea['score']}/5")
                 c3.caption(f"Entry ₹{idea['entry']:,.2f} · SL ₹{idea['stop']:,.2f}")
                 c3.caption(f"Target 1 ₹{idea['target1']:,.2f} · Target 2 ₹{idea['target2']:,.2f}")
@@ -130,7 +134,7 @@ with tab3:
 
 with st.expander("How the scanner selects trades"):
     st.markdown("""
-**Market first, then sector, then stock.** It checks Nifty 50 and Bank Nifty context before individual names. The initial free build does not yet calculate a full sector-relative-strength ranking.
+**Market first, then sector, then stock.** It checks Nifty 50 and Bank Nifty context, ranks Nifty 500 industries by average five-session return, then evaluates individual stocks. This industry proxy is not a formal NSE sector-index calculation.
 
 **Fresh catalysts.** NSE corporate-announcement, corporate-action, board-meeting and financial-results RSS feeds are matched to company names and symbols.
 
