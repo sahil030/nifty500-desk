@@ -1,8 +1,16 @@
+import json
+from pathlib import Path
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import streamlit as st
 import pandas as pd
-from datetime import date
 
 st.set_page_config(page_title="India Day Trade Dashboard", page_icon="📈", layout="wide")
+ROOT = Path(__file__).resolve().parent
+LATEST = ROOT / "data" / "latest.json"
+HISTORY = ROOT / "data" / "history.json"
+IST = ZoneInfo("Asia/Kolkata")
+
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&display=swap');
@@ -14,130 +22,140 @@ h1{font-size:2.5rem!important;letter-spacing:-1.2px}
 .stat-label{font-size:13px;letter-spacing:1.3px;color:#63716b;text-transform:uppercase}
 .stat-value{font-family:'DM Mono',monospace;font-size:25px;color:#17221e;margin-top:7px}
 .stat-note{font-size:13px;color:#65716b;margin-top:3px}
-div.stButton>button[kind="primary"]{background:#078d62;border-color:#078d62}
+.idea{border:1px solid #d9e0dc;border-radius:14px;padding:16px;margin:10px 0}
+.muted{color:#6b7771;font-size:13px}
 </style>
-""",unsafe_allow_html=True)
+""", unsafe_allow_html=True)
 
-if "ideas" not in st.session_state:
-    st.session_state.ideas = []
+def load(path, fallback):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return fallback
+
+latest = load(LATEST, {})
+history = load(HISTORY, [])
+signals = latest.get("signals", [])
+open_ideas = latest.get("open_ideas", [])
+resolved = latest.get("resolved_today", [])
 
 st.title("India Day Trade Dashboard")
-st.markdown('<div class="kicker">NSE CASH & F&O · INDIA MARKET SCANS</div>', unsafe_allow_html=True)
+st.markdown('<div class="kicker">NSE CASH · NIFTY 500 · AUTOMATED PAPER SCANS</div>', unsafe_allow_html=True)
 st.markdown("## Today's ideas")
-st.caption("Track Indian market setups, whether you entered, and what happened. Paper trading only.")
+st.caption("Automatically discovered setups from scheduled scans. Paper trading only — no broker connection and no real orders.")
 
-with st.popover("＋ Add an idea", use_container_width=True):
-    with st.form("new_idea", clear_on_submit=True):
-        symbol = st.text_input("NSE symbol (e.g. RELIANCE, HDFCBANK)")
-        instrument = st.selectbox("Instrument", ["Equity", "Futures", "Options", "Index"])
-        direction = st.selectbox("Direction", ["Long", "Short"])
-        setup = st.selectbox("Setup", [
-            "Pullback after a strong rise",
-            "Momentum continuation after strong results or guidance",
-            "Bounce after a sharp fall"
-        ])
-        catalyst = st.text_area("Fresh catalyst / reason")
-        score = st.select_slider("Target 1 likelihood score", options=[1,2,3,4,5], value=3)
-        entry = st.number_input("Entry price", min_value=0.0, step=0.05, format="%.2f")
-        stop = st.number_input("Stop-loss price", min_value=0.0, step=0.05, format="%.2f")
-        target1 = st.number_input("Target 1", min_value=0.0, step=0.05, format="%.2f")
-        target2 = st.number_input("Target 2 (optional)", min_value=0.0, step=0.05, format="%.2f")
-        status = st.selectbox("Status", ["In play", "Entered", "Never entered", "Target 1 hit", "Target 2 hit", "Stopped out", "Closed"])
-        notes = st.text_area("Notes")
-        submitted = st.form_submit_button("Save idea", type="primary", use_container_width=True)
-        if submitted:
-            if not symbol.strip() or entry <= 0 or stop <= 0 or target1 <= 0:
-                st.error("Enter a symbol, entry, stop-loss and Target 1.")
-            else:
-                st.session_state.ideas.append({
-                    "date": date.today().isoformat(),
-                    "symbol": symbol.upper().strip(),
-                    "instrument": instrument,
-                    "direction": direction,
-                    "setup": setup,
-                    "catalyst": catalyst,
-                    "score": score,
-                    "entry": entry,
-                    "stop": stop,
-                    "target1": target1,
-                    "target2": target2,
-                    "status": status,
-                    "notes": notes
-                })
-                st.success("Paper-trade idea saved for this session.")
+if not latest:
+    st.warning("The scanner has not completed its first run yet. The first scheduled scan runs on a weekday; you can also start it manually from the GitHub Actions tab.")
+else:
+    scan_time = latest.get("scan_time", "")
+    try:
+        shown_time = datetime.fromisoformat(scan_time).astimezone(IST).strftime("%d %b %Y · %I:%M:%S %p IST")
+    except Exception:
+        shown_time = scan_time or "Unknown"
+    status = latest.get("status", "UNKNOWN")
+    if status == "OK":
+        st.success(f"Latest scan: {shown_time} · {latest.get('intraday_coverage_pct',0)}% intraday data coverage")
+    elif status == "PARTIAL DATA":
+        st.warning(f"Partial data: {shown_time} · {latest.get('intraday_coverage_pct',0)}% intraday coverage")
+    else:
+        st.error(f"Scanner status: {status} · {shown_time}")
+    market = latest.get("market", {})
+    m1,m2 = st.columns(2)
+    for col, name in [(m1,"NIFTY 50"),(m2,"BANK NIFTY")]:
+        item = market.get(name,{})
+        if item.get("available"):
+            col.metric(name, f"{item['last']:,.2f}", f"{item['change_pct']:+.2f}% · {item['trend']}")
+        else:
+            col.metric(name, "Unavailable", "No index data returned")
 
-rows = st.session_state.ideas
-st.markdown("### INDIA RECORD")
+def card(col,label,value,note=""):
+    col.markdown(f'<div class="stat"><div class="stat-label">{label}</div><div class="stat-value">{value}</div><div class="stat-note">{note}</div></div>',unsafe_allow_html=True)
 
-def count_status(statuses):
-    return sum(1 for idea in rows if idea.get("status") in statuses)
-
-total = len(rows)
-never = count_status(["Never entered"])
-t1 = count_status(["Target 1 hit", "Target 2 hit"])
-t2 = count_status(["Target 2 hit"])
-stop = count_status(["Stopped out"])
-open_trades = count_status(["In play", "Entered"])
-resolved = count_status(["Target 1 hit", "Target 2 hit", "Stopped out", "Closed"])
-executed_resolved = count_status(["Target 1 hit", "Target 2 hit", "Stopped out", "Closed"])
-executed_total = executed_resolved + count_status(["Entered"])
-denom = max(executed_resolved, 1)
-
-def card(col, label, value, note=""):
-    col.markdown(
-        f'<div class="stat"><div class="stat-label">{label}</div><div class="stat-value">{value}</div><div class="stat-note">{note}</div></div>',
-        unsafe_allow_html=True
-    )
-
+total_ideas = len(history)
+entered = sum(1 for x in history if x.get("status") in ("Entered","Target 1 hit","Stopped out","Target 2 hit","Closed"))
+t1 = sum(1 for x in history if x.get("status") in ("Target 1 hit","Target 2 hit"))
+stops = sum(1 for x in history if x.get("status") == "Stopped out")
+never = sum(1 for x in history if x.get("status") == "Never entered")
 a,b = st.columns(2)
-card(a, "Ideas", total)
-card(b, "Entered & resolved", executed_resolved, f"{open_trades} entered / in play")
+card(a,"Ideas logged",total_ideas,"Automatically discovered and stored")
+card(b,"Open / watching",len(open_ideas),"Entry triggers and exits monitored by later scans")
 a,b = st.columns(2)
-card(a, "Never entered", never, f"{never/max(total,1)*100:.1f}% of all ideas" if total else "No ideas logged yet")
-card(b, "Target 1 hit", f"{t1} of {executed_resolved}", f"{t1/denom*100:.1f}%" if executed_resolved else "—")
-a,b = st.columns(2)
-card(a, "Target 2 hit", f"{t2} of {executed_resolved}", f"{t2/denom*100:.1f}%" if executed_resolved else "—")
-card(b, "Stop hit", f"{stop} of {executed_resolved}", f"{stop/denom*100:.1f}%" if executed_resolved else "—")
+card(a,"Target 1 hit",t1,f"{t1/max(entered,1)*100:.1f}% of entered/resolved" if entered else "No resolved trades yet")
+card(b,"Stop hit",stops,f"{stops/max(entered,1)*100:.1f}% of entered/resolved" if entered else "No resolved trades yet")
 
 st.markdown("")
-chosen = st.radio("Filter ideas", ["All", "Entered", "Target 1 hit", "Stopped out", "Never entered", "In play"], horizontal=True, label_visibility="collapsed")
-mapping = {
-    "Entered": ["Entered"],
-    "Target 1 hit": ["Target 1 hit", "Target 2 hit"],
-    "Stopped out": ["Stopped out"],
-    "Never entered": ["Never entered"],
-    "In play": ["In play"]
-}
-shown = rows if chosen == "All" else [idea for idea in rows if idea.get("status") in mapping[chosen]]
-st.markdown(f"### Today · {date.today().strftime('%A %-d %B')} · {len(shown)} ideas")
-if shown:
-    for idea in shown:
-        with st.container(border=True):
-            c1,c2,c3 = st.columns([3,2,2])
-            c1.markdown(f"**{idea['symbol']}** · {idea['direction']} · {idea['instrument']}")
-            c1.caption(idea["setup"])
-            c2.markdown(f"**{idea['status']}**")
-            c2.caption(f"Score {idea['score']}/5")
-            c3.caption(f"Entry ₹{idea['entry']:,.2f} · SL ₹{idea['stop']:,.2f} · T1 ₹{idea['target1']:,.2f}")
-            if idea.get("catalyst"):
-                st.write(idea["catalyst"])
-            if idea.get("notes"):
-                st.caption(idea["notes"])
-    st.download_button("Export paper-trade journal", pd.DataFrame(rows).to_csv(index=False).encode(), "india-paper-trade-log.csv", "text/csv")
-else:
-    st.info("No Indian market ideas logged yet. Use “Add an idea” to record your first setup. Performance figures will populate automatically as you update trade outcomes.")
+tab1,tab2,tab3 = st.tabs(["Latest scan ideas","Open paper trades","Track record"])
+with tab1:
+    if signals:
+        for idea in signals:
+            with st.container(border=True):
+                c1,c2,c3 = st.columns([3,1,2])
+                c1.markdown(f"**{idea['symbol']} · {idea.get('company','')}**")
+                c1.caption(f"{idea['setup']} · {idea['direction']} · {idea.get('instrument','Equity')}")
+                c2.metric("Setup score",f"{idea['score']}/5")
+                c3.caption(f"Entry ₹{idea['entry']:,.2f} · SL ₹{idea['stop']:,.2f}")
+                c3.caption(f"Target 1 ₹{idea['target1']:,.2f} · Target 2 ₹{idea['target2']:,.2f}")
+                st.write(idea.get("reason",""))
+                st.caption(f"15m RSI {idea.get('rsi_15m','—')} · Volume ratio {idea.get('volume_ratio','—')}x · Bar {idea.get('bar_time','')}")
+                if idea.get("catalyst"):
+                    c = idea["catalyst"]
+                    if c.get("link"):
+                        st.markdown(f"**Catalyst:** [{c.get('title','Open announcement')}]({c['link']})")
+                    else:
+                        st.markdown(f"**Catalyst:** {c.get('title','')}")
+                    if c.get("summary"):
+                        st.caption(c["summary"][:450])
+                else:
+                    st.caption("No matching NSE RSS catalyst found; setup is technical-only and marked accordingly.")
+                st.caption("Heuristic setup-strength score, not a probability or a recommendation.")
+    else:
+        st.info("No qualifying ideas in the latest scan. The scanner deliberately returns no trade rather than forcing a setup.")
+with tab2:
+    if open_ideas:
+        for idea in open_ideas:
+            with st.container(border=True):
+                st.markdown(f"**{idea['symbol']} · {idea['setup']}**")
+                st.caption(f"Status: {idea['status']} · Entry ₹{idea['entry']:,.2f} · Stop ₹{idea['stop']:,.2f} · Target ₹{idea['target1']:,.2f}")
+    else:
+        st.info("No open paper ideas currently being monitored.")
+with tab3:
+    if history:
+        df = pd.DataFrame(history)
+        cols = [c for c in ["created_at","symbol","setup","score","entry","stop","target1","status","resolved_at"] if c in df.columns]
+        st.dataframe(df[cols].sort_values("created_at",ascending=False),use_container_width=True,hide_index=True)
+        st.download_button("Download full paper-trade history",df.to_csv(index=False).encode(),"india-paper-trade-history.csv","text/csv")
+    else:
+        st.info("Track record will populate after the first automated scan.")
+    st.caption("A signal is considered entered only if a later available 15-minute candle trades through its entry. If stop and target both trade in the same candle, the scanner conservatively records the stop first.")
 
-st.divider()
-st.markdown("## How trades are selected")
-st.markdown("""
-**Start with live movers and a fresh catalyst.** Focus on NSE stocks with a clear new reason behind the move: results, guidance, order wins, buybacks, corporate actions, commodity moves or a sector reversal. Avoid treating an unexplained price spike as a trade idea.
+with st.expander("How the scanner selects trades"):
+    st.markdown("""
+**Market first, then sector, then stock.** It checks Nifty 50 and Bank Nifty context before individual names. The initial free build does not yet calculate a full sector-relative-strength ranking.
 
-**Market first, then sector, then the stock.** Check Nifty and Bank Nifty conditions first, then sector strength, then the individual stock. Prefer liquid large- and mid-cap names; avoid illiquid penny stocks.
+**Fresh catalysts.** NSE corporate-announcement, corporate-action, board-meeting and financial-results RSS feeds are matched to company names and symbols.
 
-**Three patterns only.** A pullback entry after a strong rise, momentum continuation after strong results or guidance, or a bounce after a sharp fall. If a move fits none of the three, it is not an idea.
+**Three setups only.**
+- Pullback after a strong rise.
+- Momentum continuation after a fresh catalyst.
+- Bounce after a sharp fall.
 
-**Every idea gets a score from 1 to 5** for the estimated likelihood of reaching Target 1. These are judgement estimates, not backtested probabilities. Compare them with the actual journal over time before relying on them.
+**Score from 1 to 5.** This is a heuristic setup-strength score based on trend, market alignment, volume and catalyst availability. It is not a probability estimate and has not been calibrated.
 
-**Record net outcomes.** Account for brokerage, STT, exchange charges, GST, stamp duty and slippage when evaluating Indian trades. Costs differ by instrument and broker; do not treat gross target movement as net profit.
+**Risk levels.** Stop distance is based on daily ATR with a minimum percentage floor; targets are set at 1.5R and 2.5R. These are paper-trade levels, not personalized advice.
 """)
-st.caption("India-only paper-trading journal. No live NSE feed, automatic scans, broker connection or real orders are enabled. Entries are session-based; export the journal to keep a copy.")
+
+with st.expander("Data sources and limitations"):
+    st.markdown("""
+- **Universe:** Nifty 500 constituents CSV from Nifty Indices.
+- **Price history:** Yahoo Finance chart data through yfinance. This is an unofficial free source; symbols may be missing, delayed, rate-limited or changed.
+- **Catalysts:** NSE RSS corporate announcements, corporate actions, board meetings and financial results.
+- **Schedule:** GitHub Actions targets 09:20, 11:30 and 14:15 IST on weekdays. GitHub may delay scheduled runs; exact timing is not guaranteed.
+- **Coverage:** The latest scan shows how many constituents returned intraday data. Low coverage means the scan is incomplete.
+- **Derivatives:** This free build scans cash-equity prices only. It does not produce options-chain or futures-contract recommendations.
+- **Execution:** No broker connection and no real orders. This is a research prototype, not a live trading system.
+""")
+if latest.get("warnings"):
+    with st.expander("Scanner warnings"):
+        for warning in latest["warnings"]:
+            st.write("• " + warning)
+st.caption(latest.get("data_note","Automated paper-trading research prototype. Data quality is not guaranteed."))
