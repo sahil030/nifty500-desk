@@ -1,0 +1,46 @@
+name: India market scanner
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 09:20 IST
+    - cron: "50 3 * * 1-5"
+    # 11:30 IST
+    - cron: "0 6 * * 1-5"
+    # 14:15 IST
+    - cron: "45 8 * * 1-5"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: india-market-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run automated scan
+        run: python scanner.py
+      - name: Save scan results
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/latest.json data/history.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update automated India market scan"
+            git push
+          else
+            echo "No scan data changes to commit"
+          fi
