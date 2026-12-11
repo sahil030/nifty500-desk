@@ -49,8 +49,9 @@ def load_universe():
         raise ValueError("Nifty 500 constituents CSV did not contain a Symbol column.")
     df["symbol"] = df[symbol_col].astype(str).str.strip()
     df["company"] = df[name_col].astype(str).str.strip() if name_col else df["symbol"]
+    df["industry"] = df[industry_col].astype(str).str.strip() if industry_col else "Unclassified"
     df = df[df.symbol.str.fullmatch(r"[A-Z0-9&\-]+", na=False)]
-    return df[["symbol", "company"]].drop_duplicates().to_dict("records")
+    return df[["symbol", "company", "industry"]].drop_duplicates().to_dict("records")
 
 def load_catalysts():
     items = []
@@ -199,6 +200,9 @@ def make_signal(record, daily, intra, catalyst, market, sector_returns):
     industry = record.get("industry", "Unclassified")
     sector_return = sector_returns.get(industry)
     sector_strong = sector_return is not None and sector_return > 0
+    industry = record.get("industry", "Unclassified")
+    sector_return = sector_returns.get(industry)
+    sector_strong = sector_return is not None and sector_return > 0
     catalyst_text = (catalyst["title"] + " " + catalyst["summary"]) if catalyst else ""
     catalyst_words = ["result", "profit", "revenue", "guidance", "order", "contract", "buyback", "acquisition", "approval", "capacity", "dividend", "upgrade"]
     fresh_catalyst = bool(catalyst and any(w in catalyst_text.lower() for w in catalyst_words))
@@ -235,6 +239,8 @@ def make_signal(record, daily, intra, catalyst, market, sector_returns):
     return {
         "symbol": record["symbol"],
         "company": record["company"],
+        "industry": industry,
+        "sector_return_5d_pct": round(sector_return, 2) if sector_return is not None else None,
         "instrument": "Equity",
         "direction": direction,
         "setup": setup,
@@ -256,7 +262,12 @@ def make_signal(record, daily, intra, catalyst, market, sector_returns):
     }
 
 def update_trade_outcomes(history, intra_frames):
+    today = now_ist().date().isoformat()
     for idea in history:
+        if idea.get("status") == "Watching entry" and str(idea.get("created_at", ""))[:10] < today:
+            idea["status"] = "Never entered"
+            idea["resolved_at"] = now_ist().isoformat()
+            continue
         if idea.get("status") not in ("Watching entry", "Entered"):
             continue
         symbol = idea["symbol"] + ".NS"
@@ -309,6 +320,18 @@ def main():
     if feed_errors:
         warnings.extend(feed_errors)
     market = market_snapshot()
+    # Sector/industry relative strength from the same free daily price history.
+    industry_moves = {}
+    for rec in universe:
+        frame = daily_frames.get(rec["symbol"] + ".NS")
+        if frame is None or len(frame) < 6:
+            continue
+        close = frame["Close"].dropna()
+        if len(close) >= 6 and close.iloc[-6] > 0:
+            industry_moves.setdefault(rec.get("industry", "Unclassified"), []).append(float((close.iloc[-1] / close.iloc[-6] - 1) * 100))
+    sector_returns = {k: float(np.mean(v)) for k, v in industry_moves.items() if v}
+    sector_ranked = sorted([{"industry": k, "return_5d_pct": round(v, 2)} for k, v in sector_returns.items()], key=lambda x: x["return_5d_pct"], reverse=True)
+    market["sector_strength_5d"] = sector_ranked[:12]
     history = read_json(HISTORY_FILE, [])
     if not isinstance(history, list):
         history = []
